@@ -48,6 +48,8 @@ npm run build
 
 - Config comes from the repo-root `.env` (python-dotenv, loaded in `config/settings.py`); env vars already set in the shell/container take precedence. Copy `.env.example` to start.
 - Every new setting is read via `os.environ` and added to `.env.example` with a placeholder value.
+- Postgres holds permanent data (events, seats, bookings). Seat holds are temporary and live only in Redis with a TTL; there is no hold model.
+- Run `makemigrations` on the host from `backend/`. The `backend` container has no bind mount, so migration files created inside it are lost.
 - The root `.env` holds host-side addresses (Postgres `localhost:5433`, Redis `localhost:6379`, RabbitMQ `localhost:5672`). Compose also reads it for `${...}` interpolation and as the `backend` `env_file`.
   Every host/port setting (`POSTGRES_HOST`/`POSTGRES_PORT`, `REDIS_URL`, `RABBITMQ_URL`) must be overridden in `backend`'s `environment:` with the service name and container port (for example `postgres:5432`).
 - A new required env var also has to get a dummy value in the `collectstatic` step of `backend/Dockerfile`, or the image build fails.

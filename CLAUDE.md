@@ -7,19 +7,19 @@ The architecture in `README.md` is the plan, not the current state. Don't treat 
 
 - `backend/`: Django + DRF, managed by uv. `config/` is the project; apps (`bookings/`) sit next to it.
 - `frontend/`: React + TypeScript + Vite, managed by npm.
-- `docker-compose.yml`: the full stack, prod-like (gunicorn, plus nginx serving the Vite build and Django's static files), at http://localhost:8080.
+- `docker-compose.yml`: infra services (postgres, redis, rabbitmq) plus the prod-like `backend` (gunicorn) and `frontend` (nginx serving the Vite build and Django's static files).
   The frontend image copies `staticfiles/` from the backend image, so build it through Compose, not with a plain `docker build frontend/`.
-  For day-to-day dev, run only `postgres` in Compose and run Django and Vite on the host.
+
+## Development workflow
+
+- Infra runs in Docker, from the repo root: `docker compose up -d postgres redis rabbitmq`. Stop it with `docker compose down` (`-v` also wipes the data volumes).
+- Django runs on the host, from `backend/`: `uv run python manage.py runserver` (auto-reload, port 8000).
+- The frontend runs on the host, from `frontend/`: `npm run dev` (Vite proxies `/api` to `localhost:8000`).
+- The full stack (`docker compose up -d --build`) is only for checking the prod-like setup, at http://localhost:8080.
+  - The `backend` container publishes no host port. It's reachable only through nginx on `127.0.0.1:8080`; `localhost:8000` is the host `runserver`, never the container.
+  - The `backend` container runs gunicorn with `DEBUG=false` and the code baked into the image. Code changes apply only after `docker compose up -d --build backend`.
 
 ## Commands
-
-Infra (run from the repo root):
-
-```bash
-docker compose up -d --build --wait    # full stack; containers have no hot reload, so rebuild after code changes
-docker compose up -d --wait postgres   # DB only, for host dev; needed by any manage.py command that touches the DB
-docker compose down                    # add -v to also wipe the DB volume
-```
 
 Backend (run from `backend/`):
 
@@ -48,15 +48,15 @@ npm run build
 
 - Config comes from the repo-root `.env` (python-dotenv, loaded in `config/settings.py`); env vars already set in the shell/container take precedence. Copy `.env.example` to start.
 - Every new setting is read via `os.environ` and added to `.env.example` with a placeholder value.
-- Compose reads the same root `.env` for `${...}` interpolation, so the `POSTGRES_*` vars configure both the container and Django.
-  A service running inside Compose reaches Postgres at `postgres:5432`, not `localhost:${POSTGRES_PORT}`. Set that in the service's `environment:`, as `backend` does.
+- The root `.env` holds host-side addresses (Postgres `localhost:5433`, Redis `localhost:6379`, RabbitMQ `localhost:5672`). Compose also reads it for `${...}` interpolation and as the `backend` `env_file`.
+  Every host/port setting (`POSTGRES_HOST`/`POSTGRES_PORT`, `REDIS_URL`, `RABBITMQ_URL`) must be overridden in `backend`'s `environment:` with the service name and container port (for example `postgres:5432`).
 - A new required env var also has to get a dummy value in the `collectstatic` step of `backend/Dockerfile`, or the image build fails.
 - A new Django URL prefix has to be added to the proxied `location` regex in `frontend/nginx.conf`. Otherwise nginx answers with the SPA's `index.html`.
 - Containers run as non-root (`app` and `nginx`). Anything written at runtime needs a writable path or a volume.
 - Vite reads `.env*` from `frontend/`, not the root `.env`. Only `VITE_*` vars reach the browser, so never put secrets in them.
 - Frontend code calls relative `/api/...` and `/ws` URLs. In dev, Vite proxies them to Django on port 8000; in Compose, nginx proxies `/api` only.
   Neither `runserver` nor gunicorn (both WSGI) handles WebSockets. `/ws` needs an ASGI server (for example Channels or Daphne) and an nginx location with upgrade headers.
-- pika's `BlockingConnection` isn't thread-safe. Don't share a connection or channel across request threads.
+- pika 1.5 deprecates `BlockingConnection`, which isn't thread-safe. Use the thread-safe `pika.Connection` in new code, and never share a `BlockingConnection` or channel across threads.
 - RabbitMQ delivers at-least-once, so consumers must be idempotent.
 
 ## Before saying a change is done
